@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cd \"D:\\\\数据处理\\\\pythonProject\\\\A_share_stock_monitoring\" && python -m py_compile stock_monitoring.py && echo \"语法检查通过\")",
+      "Bash(pip install:*)",
+      "Bash(cd \"D:\\\\数据处理\\\\pythonProject\\\\A_share_stock_monitoring\" && python stock_monitoring.py)",
+      "Bash(cd \"D:\\\\数据处理\\\\pythonProject\\\\A_share_stock_monitoring\" && python -c \"\nimport sys\nimport io\nsys.stdout = io.TextIOWrapper\\(sys.stdout.buffer, encoding='utf-8'\\)\nimport akshare as ak\nimport pandas_ta as ta\n\nhist = ak.futures_zh_minute_sina\\(symbol='au2604', period='1'\\)\nprint\\('=== au2604 最新数据 ==='\\)\nprint\\('最新价:', hist.iloc[-1]['close']\\)\nprint\\('数据条数:', len\\(hist\\)\\)\n\nif len\\(hist\\) >= 14:\n    rsi = ta.rsi\\(hist['close'].astype\\(float\\), length=14\\)\n    print\\('RSI\\(14\\):', round\\(float\\(rsi.iloc[-1]\\), 2\\)\\)\n    \nprint\\(\\)\nprint\\('预警条件：price_above=1085 或 rsi_under=30'\\)\nprint\\('当前价格 1083.72 < 1085，未触发'\\)\nprint\\('当前 RSI 45.96 > 30，未触发'\\)\n\")",
+      "Bash(python -c \"from config_loader import config; print\\('A 股列表:', config.a_stocks\\); print\\('期货列表:', config.futures\\); print\\('冷却时间:', config.cooldown_minutes, '分钟'\\)\")",
+      "Bash(python -c \"import json; json.load\\(open\\('config.example.json'\\)\\)\" 2>&1)",
+      "Bash(mcp__github__get_me)",
+      "mcp__github__get_me"
+    ]
+  }
+}

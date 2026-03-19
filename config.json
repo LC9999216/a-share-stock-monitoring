@@ -1,0 +1,52 @@
+{
+  "a_stocks": [
+    "600410",
+    "002261",
+    "002015"
+  ],
+  "futures": [
+    "au2604"
+  ],
+  "alerts": {
+    "600410": {
+      "price_above": 27.90,
+      "rsi_over": 75
+    },
+    "002261": {
+      "change_pct_above": 0.5
+    },
+    "002015": {
+      "price_above": 20.60,
+      "rsi_under": 30
+    },
+    "au2604": {
+      "price_above": 1085,
+      "rsi_under": 30
+    },
+    "ag2606": {
+      "price_above": 18900,
+      "rsi_under": 20
+    }
+  },
+  "cooldown_minutes": 5,
+  "trading_hours": {
+    "a_share": {
+      "open_hour": 9,
+      "open_minute": 30,
+      "morning_end_hour": 11,
+      "morning_end_minute": 30,
+      "afternoon_start_hour": 13,
+      "afternoon_end_hour": 15
+    },
+    "futures": {
+      "open_hour": 9,
+      "morning_end_hour": 11,
+      "morning_end_minute": 30,
+      "afternoon_start_hour": 13,
+      "afternoon_start_minute": 30,
+      "afternoon_end_hour": 15,
+      "night_start_hour": 21,
+      "night_end_hour": 2
+    }
+  }
+}
