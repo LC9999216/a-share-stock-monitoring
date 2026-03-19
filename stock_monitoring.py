@@ -117,7 +117,7 @@ def is_futures_trading_time(hour: int, minute: int, weekday: int) -> bool:
         return False
 
     # 白天 9:00-11:30
-    if A_SHARE_MARKET_OPEN_HOUR <= hour < FUTURES_MARKET_MORNING_END_HOUR:
+    if FUTURES_MARKET_OPEN_HOUR <= hour < FUTURES_MARKET_MORNING_END_HOUR:
         return True
     if hour == FUTURES_MARKET_MORNING_END_HOUR and minute <= FUTURES_MARKET_MORNING_END_MINUTE:
         return True
@@ -187,7 +187,9 @@ def trigger_alert(
     name: str,
     price: float,
     change_pct: Optional[float],
-    rsi: Optional[float]
+    rsi: Optional[float],
+    turnover_rate: Optional[float] = None,
+    volume_ratio: Optional[float] = None
 ) -> None:
     """核心预警逻辑"""
     trigger = False
@@ -206,14 +208,23 @@ def trigger_alert(
     elif cfg.get("rsi_under") and rsi is not None and rsi <= cfg["rsi_under"]:
         trigger = True
         reason = f"RSI 超卖 {rsi:.1f}！"
+    elif cfg.get("turnover_over") and turnover_rate is not None and turnover_rate >= cfg["turnover_over"]:
+        trigger = True
+        reason = f"换手率异常放大：{turnover_rate:.2f}%！"
+    elif cfg.get("vol_ratio_over") and volume_ratio is not None and volume_ratio >= cfg["vol_ratio_over"]:
+        trigger = True
+        reason = f"量比异常放大：{volume_ratio:.2f}！"
 
     # 冷却检查
     key = f"{code}_alert"
     if trigger and cooldown_manager.can_alert(key):
         pct_str = f"{change_pct:.2f}%" if change_pct is not None else "N/A"
+        turnover_str = f"{turnover_rate:.2f}%" if turnover_rate is not None else "N/A"
+        vol_ratio_str = f"{volume_ratio:.2f}" if volume_ratio is not None else "N/A"
         msg = (
             f"🚨 **{name}（{code}）警报！**\n"
             f"最新价：{price} | 涨跌幅：{pct_str}\n"
+            f"换手率：{turnover_str} | 量比：{vol_ratio_str}\n"
             f"原因：{reason}\n"
             f"时间：{datetime.now().strftime('%H:%M:%S')}"
         )
@@ -225,19 +236,41 @@ def get_a_share_data(code: str) -> Optional[Dict[str, Any]]:
     """获取 A 股行情数据"""
     try:
         df = ak.stock_zh_a_spot_em()
-        df = df[['代码', '名称', '最新价', '涨跌幅']]
-        df['代码'] = df['代码'].str.strip()
 
-        row = df[df['代码'] == code]
+        # 列名映射，增强容错性
+        column_mapping = {
+            '代码': 'code',
+            '名称': 'name',
+            '最新价': 'price',
+            '涨跌幅': 'change_pct',
+            '换手率': 'turnover_rate',
+            '量比': 'volume_ratio'
+        }
+
+        # 重命名DataFrame列，如果列不存在则跳过
+        df = df.rename(columns={k: v for k, v in column_mapping.items() if k in df.columns})
+
+        # 检查必需的列是否存在
+        required_columns = ['code', 'name', 'price']
+        for col in required_columns:
+            if col not in df.columns:
+                logger.error(f"缺少必需的列：{col}")
+                return None
+
+        df['code'] = df['code'].astype(str).str.strip()
+
+        row = df[df['code'] == code]
         if row.empty:
             logger.warning(f"未找到股票 {code} 的数据")
             return None
 
         row = row.iloc[0]
         return {
-            "name": row['名称'],
-            "price": float(row['最新价']),
-            "change_pct": float(row['涨跌幅']) if pd.notna(row['涨跌幅']) else None
+            "name": row['name'],
+            "price": float(row['price']),
+            "change_pct": float(row['change_pct']) if 'change_pct' in row and pd.notna(row['change_pct']) else None,
+            "turnover_rate": float(row['turnover_rate']) if 'turnover_rate' in row and pd.notna(row['turnover_rate']) else None,
+            "volume_ratio": float(row['volume_ratio']) if 'volume_ratio' in row and pd.notna(row['volume_ratio']) else None
         }
     except Exception as e:
         logger.error(f"A 股数据获取异常 ({code}): {e}")
@@ -274,6 +307,16 @@ def get_futures_data(code: str) -> Optional[Dict[str, Any]]:
         last_row = hist.iloc[-1]
         price = float(last_row['close'])
 
+        # 计算涨跌幅（相对于昨日收盘价）
+        change_pct: Optional[float] = None
+        if len(hist) >= 2:
+            try:
+                prev_close = float(hist.iloc[-2]['close'])
+                if prev_close > 0:
+                    change_pct = ((price - prev_close) / prev_close) * 100
+            except Exception as e:
+                logger.warning(f"期货涨跌幅计算失败 ({code}): {e}")
+
         # 计算 RSI
         rsi: Optional[float] = None
         if len(hist) >= 14:
@@ -289,7 +332,7 @@ def get_futures_data(code: str) -> Optional[Dict[str, Any]]:
         return {
             "name": code.upper(),
             "price": price,
-            "change_pct": None,  # 期货涨跌幅需要额外计算
+            "change_pct": change_pct,
             "rsi": rsi
         }
     except Exception as e:
@@ -315,7 +358,9 @@ def check_a_share_alerts() -> None:
                 name=data["name"],
                 price=data["price"],
                 change_pct=data["change_pct"],
-                rsi=rsi
+                rsi=rsi,
+                turnover_rate=data.get("turnover_rate"),
+                volume_ratio=data.get("volume_ratio")
             )
     except Exception as e:
         logger.error(f"A 股预警检查失败：{e}")
@@ -360,11 +405,71 @@ def check_alerts() -> None:
         check_futures_alerts()
 
 
+def send_top_sector_fund_flow() -> None:
+    """获取并在 15:30 推送资金流入最大的 5 个板块"""
+    # 仅在工作日发送（周一=0，周五=4）
+    if datetime.now().weekday() >= 5:
+        logger.info("周末非交易日，跳过板块资金报告。")
+        return
+
+    logger.info("正在获取并生成 15:30 行业资金流向排名...")
+    try:
+        df = ak.stock_fund_flow_industry(symbol="即时")
+
+        # 尝试匹配列名，以防版本间略有差异
+        # 列名映射，增强容错性
+        column_mapping = {
+            '行业': 'industry',
+            '今日主力净流入 - 净额': 'net_inflow',
+            '今日涨跌幅': 'change_pct',
+            '主力净流入最大股': 'top_stock'
+        }
+
+        # 重命名 DataFrame 列
+        df = df.rename(columns={k: v for k, v in column_mapping.items() if k in df.columns})
+
+        # 检查必需的列是否存在
+        if 'industry' not in df.columns or 'net_inflow' not in df.columns:
+            logger.error("缺少必需的列（行业或净流入），跳过推送")
+            return
+
+        # 将净流入强转为浮点数并降序排序取前五名
+        df['net_inflow'] = pd.to_numeric(df['net_inflow'], errors='coerce')
+        top5_df = df.sort_values(by='net_inflow', ascending=False).head(5)
+
+        msg_lines = ["🏆 **今日收盘资金流入 Top5 行业/板块** 🏆\n"]
+
+        for idx, row in top5_df.iterrows():
+            industry = row.get('industry', "未知")
+            # 转换成亿为单位
+            inflow_val = row.get('net_inflow', 0)
+            inflow_yi = inflow_val / 100000000.0 if inflow_val else 0.0
+
+            change_pct = row.get('change_pct', 0)
+            top_stock = row.get('top_stock', "-")
+
+            msg_lines.append(
+                f"**{industry}** | 流入: {inflow_yi:.2f}亿 | 涨跌: {change_pct}% | 领头羊: {top_stock}"
+            )
+            
+        msg_lines.append(f"\n时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}")
+        final_msg = "\n".join(msg_lines)
+        
+        send_feishu(final_msg)
+        logger.info("前 5 版块资金流入报告推送成功。")
+        
+    except Exception as e:
+        logger.error(f"获取/发送行业资金流向排名失败: {e}")
+
+
 # ================== 定时任务 ==================
 if __name__ == "__main__":
     logger.info("A 股及期货监控脚本启动... 每 30 秒检查一次")
     check_alerts()  # 启动时先立刻执行一次，不用等 30 秒
     schedule.every(30).seconds.do(check_alerts)
+    
+    # 每天 15:30 播报资金流入板块数据
+    schedule.every().day.at("15:30").do(send_top_sector_fund_flow)
 
     while True:
         schedule.run_pending()
